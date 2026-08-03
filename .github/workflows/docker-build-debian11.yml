@@ -1,0 +1,20 @@
+name: Build Debian 11 Image
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    uses: ./.github/workflows/docker-build.yml
+    with:
+      dockerfile: Dockerfile.de11-no22-op-s631-ya
+      tag: de11-no22-op-s631-ya
+      alias: node22-bullseye
