@@ -36,10 +36,15 @@ RUN set -ex \
         logrotate \
         openssh-server \
         cron \
+        ripgrep \
+        fd-find \
+        jq \
+        entr \
     && echo "en_US.UTF-8 UTF-8" > /etc/locale.gen \
     && locale-gen \
     && update-locale LANG=en_US.UTF-8 LANGUAGE=en_US:en: \
     && mkdir -p /run/sshd \
+    && ln -s /usr/bin/fdfind /usr/local/bin/fd \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
@@ -63,6 +68,14 @@ RUN set -ex \
     && rm -rf /var/lib/apt/lists/* \
     && corepack enable \
     && corepack prepare pnpm@10.34.4 --activate
+
+# Install yq (mikefarah)
+ENV YQ_VERSION=4.52.5
+
+RUN set -ex \
+    && wget -O /usr/local/bin/yq \
+        "https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_${TARGETARCH}" \
+    && chmod +x /usr/local/bin/yq
 
 # Install s6-overlay + configure all s6 services (sshd, cron, openresty)
 COPY s6-services/ /etc/s6-overlay/s6-rc.d/
