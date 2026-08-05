@@ -12,13 +12,12 @@ ARG TARGETARCH
 # Environment variables
 ENV LC_ALL=en_US.UTF-8 \
     LANG=en_US.UTF-8 \
-    NODE_VERSION=22.x \
+    NODE_MAJOR=22 \
     S6_OVERLAY_VERSION=3.1.6.2
 
 # Install base system dependencies + openssh + cron + locale config
 RUN set -ex \
     && apt-get update \
-    && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
         locales \
@@ -48,24 +47,34 @@ RUN set -ex \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
-# Install OpenResty + Node.js + pnpm
+# Install OpenResty
+COPY keyrings/ /usr/share/keyrings/
+
 RUN set -ex \
     && case "${TARGETARCH}" in \
         amd64) REPO_PATH="debian" ;; \
         arm64) REPO_PATH="arm64/debian" ;; \
         *) echo "Unsupported architecture: ${TARGETARCH}"; exit 1 ;; \
     esac \
-    && wget -O /tmp/openresty-pubkey.gpg \
-        https://openresty.org/package/pubkey.gpg \
-    && gpg --dearmor -o /usr/share/keyrings/openresty.gpg /tmp/openresty-pubkey.gpg \
-    && rm /tmp/openresty-pubkey.gpg \
-    && codename=$(grep -Po 'VERSION="[0-9]+ \(\K[^)]+' /etc/os-release) \
-    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/openresty.gpg] https://openresty.org/package/${REPO_PATH} ${codename} openresty" \
-        | tee /etc/apt/sources.list.d/openresty.list \
-    && curl -fsSL https://deb.nodesource.com/setup_${NODE_VERSION} | bash - \
-    && apt-get install -y --no-install-recommends openresty nodejs \
+    && . /etc/os-release \
+    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/openresty.asc] https://openresty.org/package/${REPO_PATH} ${VERSION_CODENAME} openresty" \
+        > /etc/apt/sources.list.d/openresty.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends openresty \
     && apt-get clean \
-    && rm -rf /var/lib/apt/lists/* \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Node.js
+RUN set -ex \
+    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/nodesource.asc] https://deb.nodesource.com/node_${NODE_MAJOR}.x nodistro main" \
+        > /etc/apt/sources.list.d/nodesource.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends nodejs \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install pnpm
+RUN set -ex \
     && corepack enable \
     && corepack prepare pnpm@10.34.4 --activate
 
@@ -73,32 +82,44 @@ RUN set -ex \
 ENV YQ_VERSION=4.52.5
 
 RUN set -ex \
+    && case "${TARGETARCH}" in \
+        amd64) YQ_SHA256="75d893a0d5940d1019cb7cdc60001d9e876623852c31cfc6267047bc31149fa9" ;; \
+        arm64) YQ_SHA256="90fa510c50ee8ca75544dbfffed10c88ed59b36834df35916520cddc623d9aaa" ;; \
+        *) echo "Unsupported architecture: ${TARGETARCH}"; exit 1 ;; \
+    esac \
     && wget -O /usr/local/bin/yq \
         "https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_${TARGETARCH}" \
+    && echo "${YQ_SHA256}  /usr/local/bin/yq" | sha256sum -c - \
     && chmod +x /usr/local/bin/yq
 
-# Install s6-overlay + configure all s6 services (sshd, cron, openresty)
+# Install s6-overlay
+RUN set -ex \
+    && case "${TARGETARCH}" in \
+        amd64) \
+            S6_ARCH="x86_64"; \
+            S6_ARCH_SHA256="95081f11c56e5a351e9ccab4e70c2b1c3d7d056d82b72502b942762112c03d1c" \
+            ;; \
+        arm64) \
+            S6_ARCH="aarch64"; \
+            S6_ARCH_SHA256="3fc0bae418a0e3811b3deeadfca9cc2f0869fb2f4787ab8a53f6944067d140ee" \
+            ;; \
+        *) echo "Unsupported architecture: ${TARGETARCH}"; exit 1 ;; \
+    esac \
+    && S6_NOARCH_SHA256="05af2536ec4fb23f087a43ce305f8962512890d7c71572ed88852ab91d1434e3" \
+    && wget -O /tmp/s6-overlay-noarch.tar.xz \
+        "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-noarch.tar.xz" \
+    && wget -O /tmp/s6-overlay-arch.tar.xz \
+        "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-${S6_ARCH}.tar.xz" \
+    && echo "${S6_NOARCH_SHA256}  /tmp/s6-overlay-noarch.tar.xz" | sha256sum -c - \
+    && echo "${S6_ARCH_SHA256}  /tmp/s6-overlay-arch.tar.xz" | sha256sum -c - \
+    && tar -C / -Jxpf /tmp/s6-overlay-noarch.tar.xz \
+    && tar -C / -Jxpf /tmp/s6-overlay-arch.tar.xz \
+    && rm /tmp/s6-overlay-*.tar.xz
+
+# Configure all s6 services (sshd, cron, openresty)
 COPY s6-services/ /etc/s6-overlay/s6-rc.d/
 
 RUN set -ex \
-    && case "${TARGETARCH}" in \
-        amd64) S6_ARCH="x86_64" ;; \
-        arm64) S6_ARCH="aarch64" ;; \
-        *) echo "Unsupported architecture: ${TARGETARCH}"; exit 1 ;; \
-    esac \
-    && wget -O /tmp/s6-overlay-noarch.tar.xz \
-        "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-noarch.tar.xz" \
-    && wget -O /tmp/s6-overlay-noarch.tar.xz.sha256 \
-        "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-noarch.tar.xz.sha256" \
-    && wget -O /tmp/s6-overlay-arch.tar.xz \
-        "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-${S6_ARCH}.tar.xz" \
-    && wget -O /tmp/s6-overlay-arch.tar.xz.sha256 \
-        "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-${S6_ARCH}.tar.xz.sha256" \
-    && echo "$(cut -d ' ' -f1 /tmp/s6-overlay-noarch.tar.xz.sha256)  /tmp/s6-overlay-noarch.tar.xz" | sha256sum -c - \
-    && echo "$(cut -d ' ' -f1 /tmp/s6-overlay-arch.tar.xz.sha256)  /tmp/s6-overlay-arch.tar.xz" | sha256sum -c - \
-    && tar -C / -Jxpf /tmp/s6-overlay-noarch.tar.xz \
-    && tar -C / -Jxpf /tmp/s6-overlay-arch.tar.xz \
-    && rm /tmp/s6-overlay-*.tar.xz /tmp/s6-overlay-*.tar.xz.sha256 \
     && chmod +x \
         /etc/s6-overlay/s6-rc.d/sshd/run \
         /etc/s6-overlay/s6-rc.d/cron/run \
