@@ -18,13 +18,14 @@
 ghcr.io/<所有者>/<仓库>:<标签>
 ```
 
-每个变体还会生成不可变标签：
+每个变体还会生成用于追溯和回退的标签：
 
 ```text
+<完整标签>-<UTC 构建日期，格式为 YYYYMMDD>
 <完整标签>-sha-<完整 Git commit>
 ```
 
-标签中包含完整变体名称，可以防止 Debian 11 和 Debian 12 在同一个 commit 上构建时相互覆盖。完整标签和友好标签会随新版本发布而移动，Git commit 标签不会改变。
+标签中包含完整变体名称，可以防止不同变体在同一个 commit 上构建时相互覆盖。完整标签和友好标签会随新版本发布而移动。日期标签保留当天最后一次发布的镜像，新版本有问题时，可以改用之前的日期标签，例如 `de12-no22-op-pn-s631-20270101`。代码没有更新时，重新构建会覆盖同一个 Git commit 标签，因此回退时使用日期标签。
 
 ## Dockerfile 命名
 
@@ -135,7 +136,27 @@ smoke test 脚本只会临时复制到测试容器，不会进入最终发布的
 - 通过 `workflow_dispatch` 手动触发；
 - 每月 1 日台北时间 10:00 自动触发。
 
-Pull Request 只构建和测试，不推送镜像。其他触发方式会发布完整标签、友好标签和不可变 Git commit 标签。发布镜像同时包含 SBOM 和 provenance。漏洞扫描目前只报告高危和严重问题，不阻止发布。
+### 代码没有更新时重新发布镜像
+
+每月的定时构建不依赖代码提交。需要立即更新时，在 GitHub Actions 页面打开 `Build Debian 12 Image`，点击「Run workflow」并选择 `main`，或者执行：
+
+```bash
+gh workflow run node22-bookworm.yml --ref main
+```
+
+CI 把构建日期作为 `APT_CACHE_DATE` 传给 Dockerfile，日期变化后所有 APT 层都会重新安装，不使用旧缓存。基础镜像有更新时，构建也会使用新的基础镜像。
+
+公开仓库连续 60 天没有活动时，GitHub 会停用定时工作流。每次定时运行都会通过 `keep-schedule-enabled` job 重新启用当前工作流，避免每月构建中断。工作流已经被停用时，需要先在 GitHub Actions 页面手动启用。
+
+### 变体之间的隔离
+
+每个变体使用独立的入口工作流，例如 `node22-bookworm.yml`，构建步骤共用 `docker-build.yml`。各变体的运行记录、并发组、构建缓存和镜像标签互相独立，一个变体构建失败时，其他变体照常构建和发布。新增变体时，新建一个入口工作流，并使用不同的工作流名称、`tag` 和 `alias`；不要把多个变体放进同一个工作流。
+
+构建或 smoke test 失败时不会推送，线上标签继续指向上一次成功发布的镜像。
+
+### 发布内容
+
+Pull Request 只构建和测试，不推送镜像。其他触发方式会发布完整标签、友好标签、日期标签和 Git commit 标签。发布镜像同时包含 SBOM 和 provenance。漏洞扫描目前只报告高危和严重问题，不阻止发布。
 
 工作流使用维护者发布的可读版本标签。官方稳定 Action 使用 major 标签，例如 `actions/checkout@v4` 和 `docker/build-push-action@v6`，因此会自动获得同一 major 内的兼容更新；Trivy 使用明确的发布版本标签。Dependabot 每月检查一次 GitHub Actions 更新，并通过 Pull Request 提议需要显式处理的版本升级。
 

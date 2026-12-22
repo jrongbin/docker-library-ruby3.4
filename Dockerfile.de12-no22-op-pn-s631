@@ -15,6 +15,9 @@ ENV LC_ALL=en_US.UTF-8 \
     NODE_MAJOR=22 \
     S6_OVERLAY_VERSION=3.1.6.2
 
+# CI passes the build date so that every APT layer below is refreshed instead of being restored from the build cache
+ARG APT_CACHE_DATE=
+
 # Host keys are removed on purpose: each project must provide its own (see README.md)
 # Install base system dependencies + openssh + cron + locale config
 RUN set -ex \
