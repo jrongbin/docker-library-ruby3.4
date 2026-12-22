@@ -15,6 +15,7 @@ ENV LC_ALL=en_US.UTF-8 \
     NODE_MAJOR=22 \
     S6_OVERLAY_VERSION=3.1.6.2
 
+# Host keys are removed on purpose: each project must provide its own (see README.md)
 # Install base system dependencies + openssh + cron + locale config
 RUN set -ex \
     && apt-get update \
@@ -43,6 +44,7 @@ RUN set -ex \
     && locale-gen \
     && update-locale LANG=en_US.UTF-8 LANGUAGE=en_US:en: \
     && mkdir -p /run/sshd \
+    && rm -f /etc/ssh/ssh_host_* \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*

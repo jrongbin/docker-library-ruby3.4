@@ -64,7 +64,7 @@ docker buildx build \
 
 ## 运行镜像
 
-默认命令是 `/init`，s6-overlay 会启动 sshd、cron 和 OpenResty：
+默认命令是 `/init`，s6-overlay 会启动 sshd、cron 和 OpenResty。镜像不包含 SSH host key，sshd 要等项目提供 host key 后才能正常运行，做法见「配置 SSH host key」。
 
 ```bash
 docker run --detach \
@@ -82,6 +82,34 @@ docker run --rm --interactive --tty \
   ruby-node22:node22-bookworm bash
 ```
 
+## 配置 SSH host key
+
+host key 是服务器的身份凭证。如果把它打进公开镜像，所有容器会共用同一套私钥，任何能拉取镜像的人都可以冒充这些服务器。因此 Dockerfile 会删除安装 OpenSSH 时自动生成的 host key，镜像启动时也不会生成。`/etc/ssh/sshd_config` 等其他 SSH 配置保持不变。
+
+使用 SSH 的项目需要自行提供 host key。没有 host key 时，sshd 会报错 `no hostkeys available` 并被 s6 反复重启，cron 和 OpenResty 不受影响。
+
+项目可以在自己的镜像里加入启动脚本，由每个容器生成自己的 host key。先新建 `ssh_host_keys.sh`：
+
+```sh
+#!/bin/sh
+ssh-keygen -A
+```
+
+再在项目的 Dockerfile 中把脚本放进 `/etc/cont-init.d/`：
+
+```dockerfile
+FROM ghcr.io/<所有者>/<仓库>:node22-bookworm
+COPY --chmod=755 ssh_host_keys.sh /etc/cont-init.d/ssh_host_keys.sh
+```
+
+`ssh-keygen -A` 只补齐缺少的 host key，所以重启容器时指纹不变，重建容器后指纹会变化。需要在重建后保持指纹时，由项目保存 host key，并在运行时挂载到 `/etc/ssh/ssh_host_ed25519_key` 等默认路径。
+
+不使用 SSH 的项目可以在自己的 Dockerfile 中停用 sshd：
+
+```dockerfile
+RUN rm /etc/s6-overlay/s6-rc.d/user/contents.d/sshd
+```
+
 ## 内置工具
 
 镜像包含 Ruby 3.4、Node.js 22、pnpm、OpenResty、Git、curl、wget、vim、ripgrep（`rg`）、fd、jq、yq、entr、rsync 和常用网络诊断工具。
@@ -94,6 +122,7 @@ GitHub Actions 会构建 amd64 和 arm64 镜像。发布前，工作流会先启
 - pnpm；
 - OpenResty 配置；
 - 常用命令行工具；
+- 镜像不包含 SSH host key；
 - sshd、cron 和 OpenResty 三个 s6 服务；
 - OpenResty HTTP 响应。
 

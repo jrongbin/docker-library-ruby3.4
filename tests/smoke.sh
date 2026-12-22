@@ -30,6 +30,17 @@ case "${package_manager}" in
         ;;
 esac
 
+for host_key in /etc/ssh/ssh_host_*; do
+    if [ -e "${host_key}" ]; then
+        echo "SSH host key must not be included in the image: ${host_key}" >&2
+        exit 1
+    fi
+done
+
+# The image has no host keys, so sshd can only start after the test container gets its own.
+ssh-keygen -A
+/usr/sbin/sshd -t
+
 for service in sshd cron openresty; do
     attempt=0
     while ! s6-svstat "/run/service/${service}" 2>/dev/null | grep -q '^up'; do
