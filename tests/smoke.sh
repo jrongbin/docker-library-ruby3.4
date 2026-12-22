@@ -21,14 +21,11 @@ fd --version
 jq --version
 
 case "${package_manager}" in
-    yarn)
-        yarn --version
-        ;;
     pnpm)
         pnpm --version
         ;;
     *)
-        echo "Expected package manager to be 'yarn' or 'pnpm'" >&2
+        echo "Expected package manager to be 'pnpm'" >&2
         exit 1
         ;;
 esac
